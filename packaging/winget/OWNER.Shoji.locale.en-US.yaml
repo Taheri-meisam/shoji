@@ -4,6 +4,8 @@ PackageVersion: <version>
 PackageLocale: en-US
 Publisher: Shoji
 PublisherUrl: https://github.com/OWNER
+PublisherSupportUrl: https://github.com/OWNER/REPO/issues
+PrivacyUrl: https://github.com/OWNER/REPO/blob/main/PRIVACY.md
 PackageName: Shoji
 PackageUrl: https://github.com/OWNER/REPO
 License: MIT

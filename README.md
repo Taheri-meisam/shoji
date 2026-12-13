@@ -421,6 +421,8 @@ never shown on the phone.
 | Power | *Price per kWh* (and currency) to see what today cost; *Rest of PC* watts and *PSU efficiency* tune the estimate |
 
 Tokens and calendar links are stored in `config.json` in your user profile; they are masked in Settings.
+What Shoji reads, stores and sends is listed in the [privacy policy](PRIVACY.md): no accounts, no telemetry, and
+nothing goes to the author.
 
 
 ## Themes
