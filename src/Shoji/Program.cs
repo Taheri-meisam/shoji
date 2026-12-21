@@ -124,6 +124,8 @@ public static class Program
         window.Apply(config);
         if (config.IsFallback)
             tray.Notify(L.T("config.json has an error, so defaults are in use. Nothing is saved over it until it's fixed (see log.txt)."));
+        else if (Secrets.PendingNotice is { } pending)
+            tray.Notify(pending); // credentials from an older version could not be moved into Windows Credential Manager
         if (args.Contains("--installed"))
             tray.Notify(L.F("Shoji {0} is installed. Find it in the Start menu; settings are in this tray icon.", AppPaths.VersionText));
         else if (window.CurrentScreen == null)

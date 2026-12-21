@@ -55,6 +55,8 @@ public sealed class App : Application
                     Dispatcher.UIThread.Post(() => desktop.Shutdown());
             };
             _dashboard.Apply(AppConfig.Load());
+            if (Secrets.PendingNotice is { } pending)
+                _dashboard.Toast(pending); // credentials from an older version could not be moved into the keyring
             BuildTray();
             WatchConfig();
             // Update check: a toast (once per version) and an "Install update" item in the tray menu; never installs by itself.

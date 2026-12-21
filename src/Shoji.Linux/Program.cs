@@ -20,6 +20,9 @@ static class Program
         if (Shoji.Sensors.TaskCli.TryRun(args, out int result))
             return result;
         string? Arg(string name) => args.SkipWhile(a => a != name).Skip(1).FirstOrDefault();
+        // The screenshot tests render a test config with made-up data: nothing of it goes into the real keyring.
+        if (args.Contains("--screenshot") && Environment.GetEnvironmentVariable("SHOJI_DEMO") == "1")
+            Secrets.Store = new DemoSecretStore();
         L.Apply(AppConfig.Load().Language); // before any text is made (screenshots and --install too)
 
         if (Arg("--screenshot") is { } shot)
@@ -40,6 +43,17 @@ static class Program
             Linux.Installer.RemoveFromAppMenu();
             Autostart.Set(false);
             Console.WriteLine(L.F("Removed Shoji from the app menu and from starting at login. Your settings stay in {0}", AppConfig.Folder));
+            // Tokens, passwords, calendar links and the phone key are in the keyring, not in that folder: they go.
+            try
+            {
+                Secrets.DeleteAll();
+                Console.WriteLine(L.T("Saved tokens, passwords and calendar links were removed from the system keyring."));
+            }
+            catch (SecretStoreException ex)
+            {
+                Console.WriteLine(L.F("Saved tokens and passwords could not be removed from the system keyring ({0}). " +
+                                      "Delete the entries named \"Shoji: …\" in Passwords and Keys (Seahorse) or KWalletManager.", ex.Message));
+            }
             return 0;
         }
 

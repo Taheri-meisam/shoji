@@ -77,9 +77,9 @@ Maintainer: $MAINTAINER
 Installed-Size: $(du -sk "$PKG" | cut -f1)
 Section: utils
 Priority: optional
-Depends: libc6, libgcc-s1, libstdc++6, zlib1g, libicu78 | libicu77 | libicu76 | libicu74 | libicu72 | libicu70, libssl3t64 | libssl3, libfontconfig1, libx11-6, libice6, libsm6
+Depends: libc6, libgcc-s1, libstdc++6, zlib1g, libicu78 | libicu77 | libicu76 | libicu74 | libicu72 | libicu70, libssl3t64 | libssl3, libfontconfig1, libx11-6, libice6, libsm6, libsecret-1-0
 Recommends: x11-utils, wireplumber
-Suggests: ydotool, mangohud
+Suggests: ydotool, mangohud, gnome-keyring
 Description: Dashboard and control deck for a second screen
  Shoji turns a small secondary screen (a 1280x480 or 1920x480 touch panel, an
  old monitor, a tablet-sized display) into a live PC dashboard and touch control

@@ -41,7 +41,8 @@ public sealed class ObsClient
     static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
     static readonly TimeSpan FirstRetry = TimeSpan.FromSeconds(2), LastRetry = TimeSpan.FromSeconds(60);
 
-    readonly record struct Settings(string Host, int Port, string Password);
+    /// <param name="Problem">Why the password could not be read from the system's credential store, if so.</param>
+    readonly record struct Settings(string Host, int Port, string Password, string? Problem = null);
 
     sealed class Lease : IDisposable
     {
@@ -172,8 +173,12 @@ public sealed class ObsClient
             return _leases.SelectMany(l => l.Inputs).ToHashSet(StringComparer.Ordinal);
     }
 
-    static Settings From(ObsConfig? c) =>
-        new(string.IsNullOrWhiteSpace(c?.Host) ? "localhost" : c!.Host.Trim(), c?.Port is > 0 and < 65536 ? c.Port : 4455, c?.Password ?? "");
+    static Settings From(ObsConfig? c)
+    {
+        // The settings hold a reference; the password itself is in the system's credential store.
+        Secrets.TryReveal(c?.Password, out string? password, out string? problem);
+        return new(string.IsNullOrWhiteSpace(c?.Host) ? "localhost" : c!.Host.Trim(), c?.Port is > 0 and < 65536 ? c.Port : 4455, password ?? "", problem);
+    }
 
     /// <summary>Starts the connection loop if it isn't running, or cuts its retry wait short.</summary>
     void Kick()
@@ -299,7 +304,9 @@ public sealed class ObsClient
                     if (root.GetProperty("d").TryGetProperty("authentication", out var auth))
                     {
                         if (s.Password.Length == 0)
-                            throw new ObsException(L.T("OBS asks for a password: type the one from OBS → Tools → WebSocket Server Settings into Shoji's Settings → Control deck"));
+                            throw new ObsException(s.Problem != null
+                                ? L.F("The OBS password could not be read. {0}", s.Problem)
+                                : L.T("OBS asks for a password: type the one from OBS → Tools → WebSocket Server Settings into Shoji's Settings → Control deck"));
                         identify["authentication"] = Authentication(s.Password, auth.GetProperty("salt").GetString() ?? "", auth.GetProperty("challenge").GetString() ?? "");
                     }
                     await SendAsync(ws, new JsonObject { ["op"] = 1, ["d"] = identify }, timeout.Token).ConfigureAwait(false);

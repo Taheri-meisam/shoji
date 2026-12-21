@@ -160,7 +160,9 @@ public static class DeckActions
         }
         catch (Exception ex)
         {
-            Log.Write($"Deck button \"{b.Label}\" ({b.Action} {target}) failed: {ex.Message}");
+            // A command line can carry a password or token, and a link a key: those don't go into the log.
+            string what = (b.Action ?? "").ToLowerInvariant() is "command" or "powershell" ? b.Action! : $"{b.Action} {LayoutShare.StripUrlSecrets(target)}";
+            Log.Write($"Deck button \"{b.Label}\" ({what}) failed: {ex.Message}");
             host.Toast($"{b.Label}: {ex.Message}");
         }
     }

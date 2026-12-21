@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Shoji.Sensors;
 
@@ -25,7 +27,11 @@ public sealed class SetupBackup
     public bool DayNight { get; set; }
     /// <summary>True for backups from 1.20 / 1.21, whose setups also changed the theme: only those give the theme back.</summary>
     public bool Themed { get; set; } = true;
-    /// <summary>The pages as the setup left them: while they're untouched, trying another setup keeps this backup.</summary>
+    /// <summary>
+    /// A fingerprint of the pages as the setup left them ("v2:" and a hash, see <see cref="Setups.Fingerprint"/>):
+    /// while they're untouched, trying another setup keeps this backup. Files from before 1.23.1 hold the pages
+    /// themselves here; they are converted on the first start.
+    /// </summary>
     public string? Applied { get; set; }
 }
 
@@ -125,6 +131,117 @@ public static class Setups
         }
     }
 
+    const string FingerprintPrefix = "v2:";
+
+    /// <summary>
+    /// What a set of pages looks like, without anything secret in it: a hash of the pages with their credential
+    /// options left out. Changing a token doesn't change it; moving, adding or editing a tile does.
+    /// </summary>
+    internal static string Fingerprint(List<PageConfig> pages)
+    {
+        var copy = JsonSerializer.Deserialize<List<PageConfig>>(JsonSerializer.Serialize(pages)) ?? new List<PageConfig>();
+        foreach (var slot in Secrets.Slots(copy))
+            slot.Set(null);
+        return FingerprintPrefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(copy))));
+    }
+
+    /// <summary>The fingerprint for what <see cref="SetupBackup.Applied"/> holds: as it is, or made from an older file's copy of the pages.</summary>
+    static string? AppliedFingerprint(string? applied)
+    {
+        if (applied == null || applied.StartsWith(FingerprintPrefix, StringComparison.Ordinal))
+            return applied;
+        try
+        {
+            return JsonSerializer.Deserialize<List<PageConfig>>(applied) is { } pages ? Fingerprint(pages) : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    static string? ReadBackupText()
+    {
+        try
+        {
+            return File.Exists(BackupPath) ? File.ReadAllText(BackupPath) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>True while before-setup.json still holds credentials in plain text that the system's store refused.</summary>
+    public static bool BackupPending { get; private set; }
+
+    /// <summary>
+    /// The layout saved before a setup is a copy of the pages, tile tokens included. Files written before 1.23.1
+    /// hold them as plain text: they go into the system's store and the file keeps references, like config.json.
+    /// When the store refuses, the file stays as it is (nothing is lost) and it is tried again later.
+    /// </summary>
+    public static void ProtectBackup()
+    {
+        BackupPending = false;
+        try
+        {
+            if (ReadBackupText() is not { } text || JsonSerializer.Deserialize<SetupBackup>(text) is not { } backup)
+                return;
+            bool oldApplied = backup.Applied != null && !backup.Applied.StartsWith(FingerprintPrefix, StringComparison.Ordinal);
+            var plain = Secrets.Slots(backup.Pages).Where(s => Secrets.IsPlain(s.Get())).ToList();
+            if (plain.Count == 0 && !oldApplied)
+                return;
+            var done = new List<(SecretSlot Slot, string Plain, string Reference)>();
+            try
+            {
+                done = Secrets.ProtectAll(plain);
+            }
+            catch (SecretStoreException ex)
+            {
+                BackupPending = true;
+                Secrets.PendingProblem ??= ex.Message;
+                Log.Write($"The layout saved before a setup still holds credentials as plain text: they could not be moved into {Secrets.Store.Name} ({ex.Message}).");
+            }
+            // The older "Applied" was a second copy of the pages, tokens and all; a fingerprint needs no store.
+            backup.Applied = AppliedFingerprint(backup.Applied);
+            try
+            {
+                AtomicFile.WriteAllText(BackupPath, JsonSerializer.Serialize(backup, Json));
+            }
+            catch
+            {
+                Secrets.Undo(done);
+                BackupPending = true;
+                throw;
+            }
+            if (done.Count > 0)
+                Log.Write($"Moved {done.Count} saved credential(s) out of before-setup.json into {Secrets.Store.Name}.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Log.Write($"The layout saved before a setup could not be checked for credentials: {ex.Message}");
+        }
+    }
+
+    /// <summary>"Delete saved credentials": the saved layout forgets its tiles' tokens too (the store is emptied by the caller).</summary>
+    public static void ForgetBackupSecrets()
+    {
+        try
+        {
+            if (ReadBackupText() is not { } text || JsonSerializer.Deserialize<SetupBackup>(text) is not { } backup)
+                return;
+            foreach (var slot in Secrets.Slots(backup.Pages))
+                slot.Set(null);
+            backup.Applied = AppliedFingerprint(backup.Applied);
+            AtomicFile.WriteAllText(BackupPath, JsonSerializer.Serialize(backup, Json));
+            BackupPending = false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Log.Write($"Credentials could not be taken out of the layout saved before a setup: {ex.Message}");
+        }
+    }
+
     /// <summary>
     /// Replaces the pages with the setup's (the theme stays). Throws when the layout from before can't be saved (then
     /// nothing is changed).
@@ -132,15 +249,26 @@ public static class Setups
     public static void Apply(AppConfig config, SetupDef setup)
     {
         // Trying one setup after another keeps the copy of your own layout, not of the setup in between.
+        string? previous = ReadBackupText();
         var backup = LoadBackup();
-        if (backup?.Applied == null || backup.Applied != JsonSerializer.Serialize(config.Pages))
+        if (backup?.Applied == null || AppliedFingerprint(backup.Applied) != Fingerprint(config.Pages))
             backup = new SetupBackup
             {
                 Saved = DateTime.Now,
                 Pages = JsonSerializer.Deserialize<List<PageConfig>>(JsonSerializer.Serialize(config.Pages))!,
                 Themed = false,
             };
-        AtomicFile.WriteAllText(BackupPath, JsonSerializer.Serialize(backup, Json));
+        backup.Applied = AppliedFingerprint(backup.Applied);
+        string written = JsonSerializer.Serialize(backup, Json);
+        AtomicFile.WriteAllText(BackupPath, written);
+        // A saved layout that was replaced just now: what only it pointed at in the system's store goes too.
+        var dropped = Secrets.RefsIn(previous);
+        dropped.ExceptWith(Secrets.RefsIn(written));
+        Secrets.Sweep(dropped);
+        // Credentials are references here, like in config.json. Only where an older version's plain text could not
+        // be moved yet (the store refused) can the copy hold some; that is moved as soon as the store works.
+        if (Secrets.Slots(backup.Pages).Any(s => Secrets.IsPlain(s.Get())))
+            BackupPending = true;
 
         // Tiles of a kind that was already somewhere keep what was set on them, except their style: with a setup the
         // gauges follow whichever theme is picked next.
@@ -170,7 +298,7 @@ public static class Setups
         config.Pages = pages;
         config.Normalize();
 
-        backup.Applied = JsonSerializer.Serialize(config.Pages);
+        backup.Applied = Fingerprint(config.Pages);
         AtomicFile.WriteAllText(BackupPath, JsonSerializer.Serialize(backup, Json));
     }
 

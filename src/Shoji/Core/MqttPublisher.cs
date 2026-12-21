@@ -23,6 +23,7 @@ public sealed class MqttConfig
     public int Port { get; set; } = 1883;
     public bool Tls { get; set; }
     public string? User { get; set; }
+    /// <summary>In config.json: a reference to the password in the system's store (<see cref="Secrets"/>).</summary>
     public string? Password { get; set; }
     /// <summary>Topic the readings go under; empty = "shoji/&lt;this PC's name&gt;".</summary>
     public string? Topic { get; set; }
@@ -30,6 +31,11 @@ public sealed class MqttConfig
     public bool Discovery { get; set; } = true;
     public int Seconds { get; set; } = 10;
 
+    /// <summary>
+    /// Changes when a setting does, so the dashboard knows to reconnect. Not saved: up to 1.23.0 it was written to
+    /// config.json as well, which put the password there a second time.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public string Signature => $"{Enabled}|{Host}|{Port}|{Tls}|{User}|{Password}|{Topic}|{Discovery}|{Seconds}";
 }
 
@@ -102,6 +108,10 @@ public sealed class MqttPublisher : IDisposable
 
     async Task SessionAsync(CancellationToken ct)
     {
+        // The password comes from the system's credential store. If it can't be read, say so instead of trying
+        // the broker without it.
+        if (!Secrets.TryReveal(_config.Password, out string? secret, out string? problem))
+            throw new IOException(L.F("The password could not be read. {0}", problem));
         using var tcp = new TcpClient { NoDelay = true };
         using (var connect = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
@@ -125,7 +135,7 @@ public sealed class MqttPublisher : IDisposable
         var body = new MemoryStream();
         WriteString(body, "MQTT");
         body.WriteByte(4);
-        bool user = !string.IsNullOrEmpty(_config.User), password = user && !string.IsNullOrEmpty(_config.Password);
+        bool user = !string.IsNullOrEmpty(_config.User), password = user && !string.IsNullOrEmpty(secret);
         body.WriteByte((byte)(0x02 | 0x04 | 0x20 | (user ? 0x80 : 0) | (password ? 0x40 : 0)));
         body.WriteByte((byte)(keepAlive >> 8));
         body.WriteByte((byte)keepAlive);
@@ -135,7 +145,7 @@ public sealed class MqttPublisher : IDisposable
         if (user)
             WriteString(body, _config.User!);
         if (password)
-            WriteString(body, _config.Password!);
+            WriteString(body, secret!);
         await SendAsync(stream, 0x10, body.ToArray(), ct);
 
         // CONNACK: 0x20, 2, flags, return code.

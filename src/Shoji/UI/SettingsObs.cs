@@ -17,7 +17,9 @@ public sealed partial class SettingsWindow
         Setting(card, L.T("Host"), L.T("localhost when OBS runs on this PC"), TextField(obs.Host, 200, v => Change(c => c.Obs.Host = v ?? "localhost")), icon: "\uE774");
         Setting(card, L.T("Port"), null, TextField(obs.Port.ToString(), 90, v => Change(c => c.Obs.Port = int.TryParse(v, out int n) && n is > 0 and < 65536 ? n : 4455),
             check: v => (v == null || int.TryParse(v, out int n) && n is > 0 and < 65536, v ?? "4455"), invalidHint: L.T("A port number (OBS uses 4455): this wasn't saved")), icon: "\uE839");
-        Setting(card, L.T("Password"), L.T("From OBS → Tools → WebSocket Server Settings → Show Connect Info. Empty if authentication is off."), PasswordField(obs.Password, 200, v => Change(c => c.Obs.Password = v)), icon: "\uE72E");
+        string passwordHint = L.T("From OBS → Tools → WebSocket Server Settings → Show Connect Info. Empty if authentication is off.") + " " + Secrets.StoredHint + ".";
+        string? password = Secrets.ForEditing(obs.Password, ref passwordHint);
+        Setting(card, L.T("Password"), passwordHint, PasswordField(password, 200, v => Change(c => c.Obs.Password = v)), icon: "\uE72E");
 
         var status = Ref(new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxWidth = 360, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) }, TextBlock.ForegroundProperty, TextSecondary);
         Button? test = null;

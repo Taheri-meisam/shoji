@@ -94,7 +94,8 @@ public sealed class WebServer : IDisposable
     /// <summary>Presses a deck button for the phone (the host runs it on its UI thread); returns a short message.</summary>
     public Func<DeckButton, Task<string?>>? Press { get; set; }
 
-    public static string Url(WebConfig c) => $"http://{LanAddress() ?? "localhost"}:{c.Port}/?key={c.Key}";
+    /// <remarks>The key comes from the system's credential store; the settings only hold a reference to it.</remarks>
+    public static string Url(WebConfig c) => $"http://{LanAddress() ?? "localhost"}:{c.Port}/?key={Secrets.Reveal(c.Key)}";
 
     /// <summary>Called by the dashboard on every refresh.</summary>
     public void Publish(Snapshot s, string theme)

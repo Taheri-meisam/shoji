@@ -17,9 +17,10 @@ public sealed partial class SettingsWindow
         Setting(card, "Host", "localhost when OBS runs on this PC", TextField(obs.Host, 200, v => Change(c => c.Obs.Host = v ?? "localhost")), icon: "computer");
         Setting(card, "Port", null, TextField(obs.Port.ToString(), 90, v => Change(c => c.Obs.Port = int.TryParse(v, out int n) && n is > 0 and < 65536 ? n : 4455),
             check: v => (v == null || int.TryParse(v, out int n) && n is > 0 and < 65536, v ?? "4455"), invalidHint: "A port number (OBS uses 4455): this wasn't saved"), icon: "lan");
-        var password = TextField(obs.Password, 200, v => Change(c => c.Obs.Password = v));
+        string passwordHint = L.T("From OBS → Tools → WebSocket Server Settings → Show Connect Info. Empty if authentication is off.") + " " + Secrets.StoredHint + ".";
+        var password = TextField(Secrets.ForEditing(obs.Password, ref passwordHint), 200, v => Change(c => c.Obs.Password = v));
         password.PasswordChar = '•';
-        Setting(card, "Password", "From OBS → Tools → WebSocket Server Settings → Show Connect Info. Empty if authentication is off.", password, icon: "password");
+        Setting(card, "Password", passwordHint, password, icon: "password");
 
         var status = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxWidth = 360, VerticalAlignment = VerticalAlignment.Center, Foreground = Look.Text2, Margin = new Thickness(0, 0, 12, 0) };
         Button? test = null;

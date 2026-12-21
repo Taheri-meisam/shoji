@@ -286,3 +286,17 @@ public static class Demo
         return sb.Append("END:VCALENDAR\r\n").ToString();
     }
 }
+
+/// <summary>
+/// The credential store for "--screenshot" with SHOJI_DEMO=1 (scripts/theme-regression.sh). The test config's
+/// made-up token and calendar link must not end up in the keyring of whoever runs the tests, so this store takes
+/// nothing and holds nothing: the config file is left exactly as it is, and the tiles read the made-up values from it.
+/// </summary>
+public sealed class DemoSecretStore : Shoji.Core.ISecretStore
+{
+    public string Name => Shoji.Core.L.T("the system keyring");
+    public string? Get(string id) => null;
+    public void Set(string id, string secret) => throw new Shoji.Core.SecretStoreException("screenshots with made-up data (SHOJI_DEMO) store nothing");
+    public void Delete(string id) { }
+    public void DeleteAll() { }
+}

@@ -420,7 +420,14 @@ never shown on the phone.
 | Websites | Add sites in the tile's editor: address (`example.com` is fine), optional name, optional text the page must contain. *Check every* sets the interval (default 60 s). Domain expiry comes from RDAP (the registry's public record) |
 | Power | *Price per kWh* (and currency) to see what today cost; *Rest of PC* watts and *PSU efficiency* tune the estimate |
 
-Tokens and calendar links are stored in `config.json` in your user profile; they are masked in Settings.
+Tokens, passwords, calendar links and the phone dashboard key are not written to `config.json`: they are kept in
+Windows Credential Manager (on Linux: the desktop's keyring, GNOME Keyring or KWallet), encrypted for your user
+account, and `config.json` only holds a reference (`@secret:…`). They are masked in Settings. If the credential
+store can't be used, Shoji says so and doesn't save the credential; it never falls back to the file. Clearing the
+box, removing the tile or calendar, uninstalling, or Settings → About & install → *Saved credentials → Delete…*
+removes them from the store. Put an API key in a Web value tile's *Request header*, not in its address: the
+address is an ordinary setting. Upgrading from 1.23.0 or earlier moves the credentials out of `config.json` on the
+first start.
 What Shoji reads, stores and sends is listed in the [privacy policy](PRIVACY.md): no accounts, no telemetry, and
 nothing goes to the author.
 
@@ -540,15 +547,18 @@ After installing, a notification confirms it and Shoji is in the Start menu.
 adds a Start menu shortcut and an entry in *Settings → Apps* with an uninstaller. Settings live in `%APPDATA%\Shoji`.
 Start with Windows keeps working even after you delete the download.
 
-**Portable**: everything stays in a `data` folder next to the exe; nothing is added to Windows unless you turn on
-*Start with Windows* yourself. A file called `portable` next to the exe is what makes it portable; delete it to switch
+**Portable**: settings and history stay in a `data` folder next to the exe; nothing is added to Windows unless you
+turn on *Start with Windows* yourself. Tokens and passwords are the exception: they are in Windows Credential Manager
+on the PC where you typed them, so a copied or moved folder asks for them again on another PC, and they are removed
+with Settings → About & install → *Saved credentials → Delete…* (a portable copy has no uninstaller). A file called `portable` next to the exe is what makes it portable; delete it to switch
 back. If you move the folder, autostart is pointed at the new location the next time you start it.
 
 - **Automatic updates**: Shoji checks [the GitHub releases](https://github.com/Taheri-meisam/Shoji/releases) every
   12 hours, tells you once per version, and installs only when you tap *Install*, after checking the download's SHA-256.
   Settings → About & install → *Check for updates* turns this off; *Update source* points it at another `owner/repo`
   or the link of a `latest.json` (for your own builds). Releasing: `scripts/build-deb.sh`, then
-  `scripts/make-release.sh OWNER/REPO --notes notes.md --packages`, then run the `gh release create` command it prints.
+  `scripts/make-release.sh OWNER/REPO --notes notes.md --packages` (the notes are the version's part of
+  [CHANGELOG.md](CHANGELOG.md)), then run the `gh release create` command it prints.
 - **winget / Scoop**: manifests are in `packaging/winget` and `packaging/scoop` (filled in by `make-release.sh --packages`).
   Silent install for scripts: `Shoji-Setup.exe --install --quiet`.
 - **Update by hand**: run the newer `Shoji-Setup.exe` (or `Shoji.exe`) and choose *Update*. It closes the running copy, replaces the installed one
@@ -557,8 +567,9 @@ back. If you move the folder, autostart is pointed at the new location the next 
   Installing from a portable copy brings its settings along.
 - **Uninstall**: *Settings → Apps → Shoji → Uninstall* (or Settings → About & install → Uninstall).
   It removes the app, the shortcut, Start with Windows (one admin prompt if the admin autostart task exists) and the
-  firewall rule of the phone dashboard, and asks whether to delete your settings too. The PawnIO driver is a separate
-  program and stays; remove it in Settings → Apps if nothing else uses it.
+  firewall rule of the phone dashboard, and asks whether to delete your settings too. The tokens and passwords Shoji
+  saved in Windows Credential Manager are always deleted, also by a silent uninstall (`winget uninstall`). The PawnIO
+  driver is a separate program and stays; remove it in Settings → Apps if nothing else uses it.
 - Windows SmartScreen may warn about an "unknown publisher" the first time, because the exe isn't code-signed:
   *More info → Run anyway*.
 
@@ -695,7 +706,14 @@ In `%APPDATA%\Shoji` (installed) or the `data` folder next to the exe (portable)
 Tiles appear in the order listed, filling rows left to right. If a row isn't full, its last tile
 stretches to the edge, so there are no empty gaps. Comments and trailing commas are allowed in the file
 (but Settings and the tray menu rewrite it without comments). If the file can't be read, the app starts
-with defaults and keeps a copy of your file as `config.invalid.json`.
+with defaults and keeps a copy of your file as `config.invalid.json` until it reads fine again.
+
+Tokens, passwords, the phone dashboard key and calendar links are not in the file. Where one belongs
+(`"Token"`, `"Header"`, `"Password"`, `"Key"`, a calendar's `"Url"`) you find `"@secret:…"`, a reference to the entry
+in Windows Credential Manager or the Linux keyring. You can still type a credential there by hand: Shoji moves it
+into the credential store the next time it reads the file and puts a reference in its place. A copy of `config.json`
+is therefore not a backup of your tokens, and a reference means nothing on another PC or after an uninstall: the
+tile then asks you to enter the token again.
 Sensor IDs depend on your hardware; get the real ones from tray → **Export sensor list**.
 
 Other files in the same folder: `activity.json` (today's app usage), `history.json` (24 h of graphs), `recap.json`
@@ -760,6 +778,13 @@ choice and copies only while the tile is on screen. Needs `sudo apt install gstr
 **Ubuntu / Debian package**: `sudo apt install ./shoji_<version>_amd64.deb` installs to `/opt/shoji`; a package
 install updates through new .deb files (the tarball install updates itself).
 
+**Tokens and passwords on Linux** are kept in the desktop's keyring through the Secret Service (GNOME Keyring on
+Ubuntu, KWallet on KDE, or KeePassXC) with libsecret (`libsecret-1-0`, which the .deb depends on). They show in
+*Passwords and Keys* as "Shoji: a saved token, password or private link". On a system without a keyring service, or
+with the keyring locked, Shoji can't save a token and says so; it does not write it to a file. A desktop that logs
+in automatically may ask for the keyring password when Shoji starts. `shoji --uninstall` (and `install.sh --remove`)
+deletes them; `apt remove` can't reach your keyring, so run `shoji --uninstall` first.
+
 **Not on Linux**: the Activity tile's time per app. Deck actions map to their Linux versions: power plans → power
 profiles, PowerShell → shell, lock → `loginctl`, sleep → `systemctl suspend`; Windows program names in a copied config
 (`taskmgr.exe`, `shell:Downloads`…) are translated.
@@ -772,10 +797,18 @@ the dashboard (or `--settings-section look`) headless; handy for checking a layo
 `packaging/install.sh` next to the `shoji` file. The project links the platform-neutral Windows files (config,
 catalog, scenes, alerts, weather, websites, integrations, web server, themes, layout) instead of copying them.
 
+## Tests
+
+`dotnet test tests/Shoji.Tests` runs the unit tests for the settings and credential storage on Windows or Linux:
+saving and loading, the move of plain-text credentials out of an older `config.json` (also twice, with the
+credential store unavailable, failing midway, and with a file that can't be written), and deletion. Most use a store
+in memory. `PlatformStoreTests` use the real one, Windows Credential Manager or the Linux keyring, under a name of
+their own (`ShojiTest-…` / `shoji-test-…`) that they remove again, and are skipped where there is none.
+
 ## Theme regression tests
 
 `scripts/theme-regression.sh` renders every theme on seven test pages (`tests/regression/config`), plus Midnight and Sakura in portrait, with fixed demo
-data and a frozen clock, using the Linux edition's headless renderer, and compares each picture with
+data and a frozen clock, using the Linux edition's headless renderer (nothing of the test config goes into your keyring), and compares each picture with
 `tests/regression/baselines/` (342 pictures, ~2 minutes). It writes a report with the differences highlighted and
 exits 1 when something changed. After an intended visual change, run it with `--update`; `--themes matcha,tokyo`
 and `--pages 1,3` narrow it down. Needs gcc and python3 with Pillow. Baselines depend on the machine's fonts, so a
@@ -787,7 +820,8 @@ new machine starts with `--update`.
 src/Shoji/
   Program.cs          entry point, single instance, live config reload
   MainWindow.cs       borderless window, monitor placement, adaptive tile grid
-  Core/               config, module catalog/presets, scenes + alerts, deck actions, web server, monitor selection,
+  Core/               config, credential storage (Secrets.cs, SecretStores.cs: Windows Credential Manager / Linux
+                      keyring), module catalog/presets, scenes + alerts, deck actions, web server, monitor selection,
                       startup, install / portable / uninstall, single instance, CPU-sensor setup, tray icon, Win32 calls
   Sensors/            LibreHardwareMonitor wrapper, Windows CPU counters, system stats/specs, weather, ping, FPS (ETW),
                       game recap, graph history, audio, online services (Home Assistant, calendar, GitHub, Twitch,
@@ -797,6 +831,8 @@ src/Shoji/
   Fonts/              bundled open-licence fonts used by the themes
 src/Shoji.Linux/      the Linux edition (Avalonia): Dashboard, tray app, Linux sensors (Sensors/), the tiles and gauges
                       ported from the Windows UI, Settings, install / autostart; shares the Windows Core logic
+tests/Shoji.Tests/    unit tests for settings and credential storage (dotnet test)
+tests/regression/     the screenshot tests' config, photos and baselines
 ```
 
 ## Troubleshooting

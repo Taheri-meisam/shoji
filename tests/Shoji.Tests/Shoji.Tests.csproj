@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tests for how settings and credentials are stored (save, load, the move out of config.json, deletion).
+    They run on Windows and Linux:  dotnet test tests/Shoji.Tests
+    The shared code is the same on both, so it is tested through the Linux app's assembly, which builds everywhere.
+    Most tests use a store in memory; PlatformStoreTests use the real one (Windows Credential Manager, or the
+    keyring on Linux) under a name of their own, and are skipped where there is none.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>Shoji.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Shoji.Linux/Shoji.Linux.csproj" />
+  </ItemGroup>
+
+</Project>

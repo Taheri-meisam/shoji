@@ -241,7 +241,7 @@ public sealed class TileEditor : Grid
         });
         if (!saved || edited == null)
         {
-            _dashboard.Toast(L.T(saved ? "That tile changed in Settings meanwhile" : "Couldn't save: config.json has an error"));
+            _dashboard.Toast(saved ? L.T("That tile changed in Settings meanwhile") : AppConfig.SaveProblem ?? L.T("Couldn't save: config.json has an error"));
             Close();
             return false;
         }

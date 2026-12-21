@@ -99,7 +99,8 @@ public sealed class WebValueService : Poller<WebBody>
         {
             // Kept as a warning (the last good response stays), and logged once in a while: a tile checking every
             // 10 seconds against a server that's down shouldn't fill the log.
-            Log.WriteThrottled("webvalue:" + _url, $"Web value {_url}: {ex.Message}", TimeSpan.FromMinutes(30));
+            // The address without credentials: an API key in the query (?api_key=…) doesn't belong in the log.
+            Log.WriteThrottled("webvalue:" + _url, $"Web value {LayoutShare.StripUrlSecrets(_url)}: {ex.Message}", TimeSpan.FromMinutes(30));
             Warning = ex switch
             {
                 HttpRequestException { StatusCode: { } code } => $"HTTP {(int)code}",

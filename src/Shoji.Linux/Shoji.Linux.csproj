@@ -17,7 +17,7 @@
     <Description>Dashboard and control deck for a second screen</Description>
     <Authors>Meisam Taheri</Authors>
     <Copyright>© 2026 Meisam Taheri · MIT License</Copyright>
-    <Version>1.23.0</Version>
+    <Version>1.23.1</Version>
     <DefineConstants>$(DefineConstants);SHOJI_LINUX</DefineConstants>
     <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
     <ApplicationIcon>Assets/app.ico</ApplicationIcon>
@@ -33,10 +33,17 @@
     <PackageReference Include="Ical.Net" Version="4.3.1" />
   </ItemGroup>
 
+  <!-- tests/Shoji.Tests exercises the shared settings and credential code through this assembly. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Shoji.Tests" />
+  </ItemGroup>
+
   <!-- Shared with the Windows app: these files compile unchanged on both (Windows-only bits are behind #if SHOJI_LINUX). -->
   <ItemGroup>
     <Compile Include="../Shoji/Core/AppConfig.cs" Link="Shared/AppConfig.cs" />
     <Compile Include="../Shoji/Core/AppPaths.cs" Link="Shared/AppPaths.cs" />
+    <Compile Include="../Shoji/Core/Secrets.cs" Link="Shared/Secrets.cs" />
+    <Compile Include="../Shoji/Core/SecretStores.cs" Link="Shared/SecretStores.cs" />
     <Compile Include="../Shoji/Core/Log.cs" Link="Shared/Log.cs" />
     <Compile Include="../Shoji/Core/UpdateChecker.cs" Link="Shared/UpdateChecker.cs" />
     <Compile Include="../Shoji/Core/ModuleCatalog.cs" Link="Shared/ModuleCatalog.cs" />

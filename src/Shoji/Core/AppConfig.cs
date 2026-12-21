@@ -7,7 +7,10 @@ using System.Text.Json.Serialization;
 
 namespace Shoji.Core;
 
-/// <summary>User settings, stored as JSON in %APPDATA%\Shoji\config.json.</summary>
+/// <summary>
+/// User settings, stored as JSON in %APPDATA%\Shoji\config.json. Tokens, passwords, keys and calendar links are not
+/// in the file: it holds references and the system's credential store holds the secrets (see <see cref="Secrets"/>).
+/// </summary>
 public sealed class AppConfig
 {
     /// <summary>
@@ -190,7 +193,28 @@ public sealed class AppConfig
     static readonly object LastReadGate = new();
     static string? _lastRead;
 
+    /// <summary>One load or save at a time in this process: both may move credentials into the system's store.</summary>
+    static readonly object FileGate = new();
+
+    /// <summary>
+    /// Why the last <see cref="Save"/> (or <see cref="Edit"/>) wrote nothing when the reason was a credential that
+    /// the system's store would not take; null otherwise. For the message Settings shows.
+    /// </summary>
+    public static string? SaveProblem { get; private set; }
+
+    /// <summary>After the store refused the credentials of an older file, the next try waits until then (and the next start).</summary>
+    static DateTime _retryProtectAt = DateTime.MinValue;
+
+    /// <summary>References made for plain-text credentials that the file does not hold yet (undone if it can't be written).</summary>
+    List<(SecretSlot Slot, string Plain, string Reference)>? _unsaved;
+
     public static AppConfig Load()
+    {
+        lock (FileGate)
+            return LoadLocked();
+    }
+
+    static AppConfig LoadLocked()
     {
         for (int attempt = 0; ; attempt++)
         {
@@ -226,13 +250,47 @@ public sealed class AppConfig
             try
             {
                 var loaded = Parse(text);
-                if (loaded.Migrate())
+                bool changed = loaded.Migrate();
+                // Tokens and passwords an older version (or a hand edit) left in the file go into the system's store.
+                int moved = loaded.ProtectLegacySecrets();
+                if (changed || moved > 0)
                 {
-                    loaded.Save(); // keep the upgrade, so it happens once
-                    text = JsonSerializer.Serialize(loaded, JsonOptions);
+                    if (loaded.Save()) // keep the upgrade, so it happens once
+                    {
+                        text = JsonSerializer.Serialize(loaded, JsonOptions);
+                        if (moved > 0)
+                            Log.Write($"Moved {moved} saved credential(s) out of config.json into {Secrets.Store.Name}.");
+                    }
+                    else if (moved > 0)
+                    {
+                        // The file still holds them as it did (Save put the values back); try again later.
+                        _retryProtectAt = DateTime.UtcNow.AddMinutes(5);
+                        Secrets.PendingProblem = L.T("config.json could not be written");
+                    }
                 }
+                string? previous;
                 lock (LastReadGate)
+                {
+                    previous = _lastRead;
                     _lastRead = text;
+                }
+                try
+                {
+                    if (previous != null && previous != text)
+                    {
+                        // The file was changed from outside (edited by hand while Shoji runs): what it pointed at
+                        // before and no longer does is removed from the store, as a change made in Settings would.
+                        var dropped = Secrets.RefsIn(previous);
+                        dropped.ExceptWith(Secrets.RefsIn(text));
+                        Secrets.Sweep(dropped);
+                    }
+                    Housekeeping();
+                }
+                catch (Exception ex)
+                {
+                    // Tidying up must never make a good settings file look unreadable (the catch below).
+                    Log.WriteThrottled("config-tidy", $"Tidying up after reading the settings failed: {ex.Message}", TimeSpan.FromHours(1));
+                }
                 return loaded;
             }
             catch (Exception ex)
@@ -254,6 +312,7 @@ public sealed class AppConfig
     /// </summary>
     public static bool Edit(Action<AppConfig> change)
     {
+        SaveProblem = null;
         var config = Load();
         if (config.IsFallback || config.IsStale)
             return false;
@@ -365,6 +424,118 @@ public sealed class AppConfig
         Calendars.ForEach(x => x.Url ??= "");
     }
 
+    /// <summary>
+    /// Credentials still in the file as plain text (written by a version before 1.23.1, or typed into config.json
+    /// by hand) are put into the system's store and replaced by references. Returns how many were moved; the
+    /// caller saves. When the store refuses, nothing changes: the values stay where they were and keep working,
+    /// <see cref="Secrets.PendingProblem"/> says why, and it is tried again at the next start.
+    /// </summary>
+    int ProtectLegacySecrets()
+    {
+        var plain = Secrets.Slots(this).Where(s => Secrets.IsPlain(s.Get())).ToList();
+        if (plain.Count == 0)
+        {
+            Secrets.PendingProblem = null;
+            return 0;
+        }
+        if (DateTime.UtcNow < _retryProtectAt)
+            return 0;
+        try
+        {
+            _unsaved = Secrets.ProtectAll(plain);
+            Secrets.PendingProblem = null;
+            return _unsaved.Count;
+        }
+        catch (SecretStoreException ex)
+        {
+            _retryProtectAt = DateTime.UtcNow.AddMinutes(5);
+            Secrets.PendingProblem = ex.Message;
+            Log.Write($"Saved credentials are still in config.json as plain text: they could not be moved into {Secrets.Store.Name} ({ex.Message}). Trying again at the next start.");
+            return 0;
+        }
+    }
+
+    static bool _backupChecked;
+
+    /// <summary>For the tests: forget what this process remembers between loads, as a restart of the app would.</summary>
+    internal static void ResetForTests()
+    {
+        lock (FileGate)
+        {
+            _retryProtectAt = DateTime.MinValue;
+            _backupChecked = false;
+            SaveProblem = null;
+            Secrets.PendingProblem = null;
+            lock (LastReadGate)
+                _lastRead = null;
+        }
+    }
+
+    /// <summary>After a good read: leftovers that could still hold credentials in plain text.</summary>
+    static void Housekeeping()
+    {
+        try
+        {
+            // The copy of a file that couldn't be read. This one reads fine, so the copy is of no more use.
+            string invalid = Path.Combine(Folder, "config.invalid.json");
+            if (File.Exists(invalid))
+                File.Delete(invalid);
+            // A save that was cut off (crash, power cut) leaves its temporary file; a save in progress is younger.
+            string temp = FilePath + ".tmp";
+            if (File.Exists(temp) && DateTime.UtcNow - File.GetLastWriteTimeUtc(temp) > TimeSpan.FromMinutes(1))
+                File.Delete(temp);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.WriteThrottled("config-leftovers", $"An old copy of the settings could not be removed: {ex.Message}", TimeSpan.FromHours(6));
+        }
+        // The layout saved before a setup (before-setup.json) held tile tokens too. Once per start, and again
+        // after the store refused.
+        if (!_backupChecked || (Setups.BackupPending && DateTime.UtcNow >= _retryProtectAt))
+        {
+            _backupChecked = true;
+            Setups.ProtectBackup();
+        }
+    }
+
+    /// <summary>The file as it is on disk now, or null when there is none or it can't be read.</summary>
+    static string? ReadCurrent()
+    {
+        try
+        {
+            return File.Exists(FilePath) ? File.ReadAllText(FilePath) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The plain-text credentials a file already holds (only those may stay when the store is unavailable).</summary>
+    static HashSet<string> PlainSecretsIn(string? text)
+    {
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        if (text == null)
+            return found;
+        try
+        {
+            foreach (var slot in Secrets.Slots(Parse(text)))
+                if (slot.Get() is { } value && Secrets.IsPlain(value))
+                    found.Add(value);
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or NullReferenceException)
+        {
+            // Not a readable settings file: nothing in it counts as already there.
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// Writes config.json. Credentials never go into it: a token, password, key or calendar link that is in the
+    /// settings as plain text (just typed, or generated) is first put into the system's store and the file gets
+    /// a reference. When the store can't take it nothing is written and <see cref="SaveProblem"/> says why.
+    /// Afterwards the store entries the file no longer points at are removed.
+    /// </summary>
     public bool Save()
     {
         if (IsFallback)
@@ -377,20 +548,79 @@ public sealed class AppConfig
             Log.Write("Not saving: config.json was locked by another program when it was last read.");
             return false;
         }
-        try
+        lock (FileGate)
         {
-            Directory.CreateDirectory(Folder);
-            // Write a temporary file and swap it in, so a crash or power cut mid-save can't leave half a file.
-            string temp = FilePath + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(this, JsonOptions));
-            File.Move(temp, FilePath, overwrite: true);
+            SaveProblem = null;
+            string? before = ReadCurrent();
+            var unsaved = _unsaved ?? new List<(SecretSlot Slot, string Plain, string Reference)>();
+            _unsaved = null;
+            try
+            {
+                unsaved.AddRange(Secrets.ProtectAll(Secrets.Slots(this)));
+            }
+            catch (SecretStoreException ex)
+            {
+                // The only plain text that may be written is what the file already holds from an older version
+                // (it moves as soon as the store works). Anything new is refused, never saved in the clear.
+                var legacy = PlainSecretsIn(before);
+                if (Secrets.Slots(this).Any(s => s.Get() is { } v && Secrets.IsPlain(v) && !legacy.Contains(v)))
+                {
+                    Secrets.Undo(unsaved);
+                    SaveProblem = L.F("It was not saved, because it could not be put into {0}: {1}. Shoji does not keep tokens or passwords in its settings file.",
+                        Secrets.Store.Name, ex.Message);
+                    Log.Write($"Not saving: a credential could not be put into {Secrets.Store.Name} ({ex.Message}).");
+                    return false;
+                }
+                Secrets.PendingProblem = ex.Message;
+            }
+
+            string text;
+            try
+            {
+                Directory.CreateDirectory(Folder);
+                // Write a temporary file and swap it in, so a crash or power cut mid-save can't leave half a file.
+                string temp = FilePath + ".tmp";
+                text = JsonSerializer.Serialize(this, JsonOptions);
+                File.WriteAllText(temp, text);
+                File.Move(temp, FilePath, overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                // The file is as it was, so the settings in memory go back to what they were too, and the entries
+                // just made (which nothing points at) are removed.
+                Secrets.Undo(unsaved);
+                Log.Write($"Config could not be saved: {ex.Message}");
+                return false;
+            }
+
+            // What the file pointed at before and no longer does: a cleared field, a removed tile or calendar,
+            // a new phone key, a reset.
+            var dropped = Secrets.RefsIn(before);
+            dropped.ExceptWith(Secrets.RefsIn(text));
+            Secrets.Sweep(dropped);
             return true;
         }
-        catch (Exception ex)
+    }
+
+    /// <summary>
+    /// "Delete saved credentials" in Settings: takes every token, password, key and calendar link out of the
+    /// settings and the system's store (also ones a removed tile left behind). Throws
+    /// <see cref="SecretStoreException"/> when the store could not be emptied; false when config.json can't be saved.
+    /// </summary>
+    public static bool ForgetCredentials()
+    {
+        bool saved = Edit(c =>
         {
-            Log.Write($"Config could not be saved: {ex.Message}");
+            foreach (var slot in Secrets.Slots(c))
+                slot.Set(null);
+            c.Calendars.RemoveAll(x => string.IsNullOrWhiteSpace(x.Url));
+            c.Web.Enabled = false; // its key is gone; switching it on again makes a new one
+        });
+        if (!saved)
             return false;
-        }
+        Setups.ForgetBackupSecrets();
+        Secrets.DeleteAll();
+        return true;
     }
 }
 
@@ -543,7 +773,10 @@ public sealed class WebConfig
 {
     public bool Enabled { get; set; }
     public int Port { get; set; } = 8787;
-    /// <summary>Secret that has to be in the URL; generated when the server is first switched on.</summary>
+    /// <summary>
+    /// Secret that has to be in the URL; generated when the server is first switched on. In config.json: a
+    /// reference to it in the system's store (<see cref="Secrets"/>).
+    /// </summary>
     public string? Key { get; set; }
     /// <summary>The phone page also shows the control-deck buttons and can press them (not "Run a command" / scripts).</summary>
     public bool AllowDeck { get; set; }
@@ -568,7 +801,10 @@ public sealed class ObsConfig
 {
     public string Host { get; set; } = "localhost";
     public int Port { get; set; } = 4455;
-    /// <summary>The server password from OBS ("Show Connect Info"); empty when authentication is off.</summary>
+    /// <summary>
+    /// The server password from OBS ("Show Connect Info"); empty when authentication is off. In config.json: a
+    /// reference to it in the system's store (<see cref="Secrets"/>).
+    /// </summary>
     public string? Password { get; set; }
 }
 
@@ -590,7 +826,11 @@ public sealed class SiteRef
 /// <summary>A calendar's iCal (.ics) address, e.g. Google's "Secret address in iCal format". webcal:// works too.</summary>
 public sealed class CalendarLink
 {
+    /// <summary>In config.json: a reference to the link in the system's store (the address itself is a credential).</summary>
     public string Url { get; set; } = "";
+    /// <summary>Set (never saved) when the link could not be read from the system's store: what to show instead of events.</summary>
+    [JsonIgnore]
+    public string? Problem { get; set; }
     public string? Name { get; set; }
     /// <summary>#RRGGBB for its events on the tiles; null = a theme colour by its place in the list.</summary>
     public string? Color { get; set; }

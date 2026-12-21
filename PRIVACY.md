@@ -1,6 +1,8 @@
 # Shoji privacy policy
 
-Last updated: 13 December 2026. Applies to Shoji for Windows and Linux, version 1.15.0 and later.
+Last updated: 21 December 2026. Applies to Shoji for Windows and Linux, version 1.23.1 and later.
+Versions up to 1.23.0 kept tokens and passwords in `config.json` as plain text; see
+[Credentials](#credentials-tokens-passwords-private-links) for what 1.23.1 does with them.
 
 Shoji is a free, open-source (MIT) desktop app made by Meisam Taheri. It shows a dashboard on a second screen.
 
@@ -9,7 +11,9 @@ Shoji is a free, open-source (MIT) desktop app made by Meisam Taheri. It shows a
 - Shoji has no accounts, no telemetry, no analytics, no crash reporting and no advertising.
 - The author runs no server for Shoji and receives no data from it. Nothing you enter or that Shoji reads is
   sent to the author.
-- Everything Shoji stores is kept on your own computer, in one folder that you can read and delete.
+- Everything Shoji stores is kept on your own computer: settings and history in one folder that you can read and
+  delete, and tokens, passwords and private links in the operating system's own credential store (Windows
+  Credential Manager, or the keyring on Linux), never in a file of Shoji's.
 - Shoji connects to the internet only for the update check and for the tiles and features you switch on. Each
   connection goes straight from your computer to the service named below.
 - The source code is public, so every statement here can be checked:
@@ -35,7 +39,7 @@ Depending on the tiles on your pages, Shoji reads:
 
 ## What Shoji stores, and where
 
-All of it is in the data folder:
+Everything except credentials is in the data folder:
 
 - Windows, installed: `%APPDATA%\Shoji`
 - Windows, portable: the `data` folder next to `Shoji.exe`
@@ -43,7 +47,8 @@ All of it is in the data folder:
 
 | File | Contents |
 |------|----------|
-| `config.json` | Your settings, pages and tiles. Also what you typed into them: the weather place, calendar links, web addresses, the Home Assistant address and access token, a GitHub token, the OBS WebSocket password, the MQTT broker address, user name and password, and the phone dashboard key |
+| `config.json` | Your settings, pages and tiles. Also what you typed into them that is not a credential: the weather place, web addresses, the Home Assistant address, repository names, the MQTT broker address and user name. Where a credential belongs (see below) the file holds only a reference to it: `@secret:` and a random number |
+| `before-setup.json` | The pages you had before applying a setup (Settings → Appearance), so they can be brought back. Like `config.json`, it holds references, not credentials |
 | `activity.json` | Time per app for today (Activity tile) |
 | `history.json` | The last 24 hours of sensor readings, for the graphs |
 | `recap.json` | A summary of the last game session |
@@ -52,11 +57,55 @@ All of it is in the data folder:
 | `update-state.json` | When updates were last checked and what was found |
 | `log.txt`, `log.old.txt` | Error messages, at most about 1 MB together |
 
-Tokens and passwords are stored in `config.json` as plain text. They are masked in the Settings window and
-protected by your operating system account, not by extra encryption. Anyone who can read your user profile
-can read them, so use tokens with the smallest rights that work (for example a read-only GitHub token).
+While `config.json` cannot be read (a typing mistake after editing it by hand), a copy of it is kept as
+`config.invalid.json`; it is deleted as soon as the file reads fine again.
 
-Sharing a layout (Settings, export or share pages) never includes tokens, keys, passwords or calendar links.
+Sharing a layout (Settings, export or share pages) never includes tokens, keys, passwords, calendar links or the
+references to them.
+
+## Credentials (tokens, passwords, private links)
+
+These are credentials to Shoji: the Home Assistant access token, the GitHub token, the request header of a Web
+value tile (usually an API key), calendar (iCal) links, the OBS WebSocket password, the MQTT broker password and
+the phone dashboard key.
+
+**Where they are kept.** Not in `config.json`, and not in any other file Shoji writes. Each one is handed to the
+credential store of your operating system, which encrypts it for your user account:
+
+- **Windows**: Windows Credential Manager, as generic credentials named `Shoji:` followed by a random number.
+  Windows encrypts them with a key tied to your Windows sign-in (DPAPI). They stay on this PC and do not roam.
+  You can see and delete them in Control Panel → Credential Manager → Windows Credentials.
+- **Linux**: the keyring of your desktop, through the Secret Service (GNOME Keyring, KWallet, KeePassXC) and
+  libsecret, as items labelled "Shoji: a saved token, password or private link" in your default keyring. The
+  keyring encrypts them with your login password. You can see and delete them in Passwords and Keys (Seahorse) or
+  KWalletManager.
+
+Shoji has no encryption of its own and no key built into the program; the protection is the operating system's.
+
+**If the credential store cannot be used** (no keyring running on Linux, a locked keyring, an error from Windows),
+Shoji does not save the credential and says why. It never falls back to writing it to a file. A tile whose token
+cannot be read says so on the tile.
+
+**Upgrading from 1.23.0 or earlier.** On its first start, 1.23.1 moves the credentials it finds in `config.json` and
+`before-setup.json` into the credential store, checks that each one can be read back, and only then rewrites the
+files without them. `config.invalid.json` and an unfinished temporary copy of `config.json`, if there are any, are
+deleted. If the credential store is not available at that moment, nothing is changed and nothing is lost: the
+credentials stay where they were and keep working, Shoji shows a warning at every start and in Settings, and it
+tries again at the next start. Copies you or a backup program made of an older `config.json` (File History,
+OneDrive, a zip of the data folder) still contain those credentials: delete those copies, and consider creating
+new tokens at GitHub and Home Assistant if such a copy may have left your computer.
+
+**What this does and does not protect against.** Someone who gets a copy of the data folder, a backup of it, or
+the disk without your account's sign-in finds no credentials in it. Like the saved passwords of any other program
+in Windows Credential Manager or a Linux keyring, they can be read by programs that run under your own user account
+while you are signed in, so keep using tokens with the smallest rights that work (for example a read-only GitHub
+token). While Shoji runs it holds the credentials it uses in memory. Settings shows them masked; the phone
+dashboard link, which contains its key, is shown in full with a QR code because you need it to connect.
+
+**What is not treated as a credential.** Addresses, the MQTT user name and everything else in `config.json`. If you
+put a key inside a web address (`https://example.com/api?key=…` in a Web value or Websites tile) or in the command
+of a deck button, it is saved as part of that address or command in `config.json`. For a Web value tile, put the key
+in *Request header* instead, which is kept in the credential store. Such keys are left out of `log.txt`.
 
 ## What Shoji sends, and to whom
 
@@ -90,12 +139,25 @@ Shoji does not sell, share or pass on data to anyone else, and there are no othe
 
 Shoji keeps data only on your computer, for as long as you leave it there.
 
-- Remove a token, password, calendar link or address in Settings and it is deleted from `config.json`.
+- Remove a token, password or calendar link in Settings (clear the box, remove the calendar, remove the tile, or
+  press *New key* for the phone dashboard) and it is deleted from the credential store at once. The same happens
+  when you delete it from `config.json` by hand while Shoji is running. An address is deleted from `config.json`.
+- Settings → About & install → *Saved credentials* → *Delete…* removes every credential Shoji has stored, on
+  Windows and on Linux.
 - Remove a tile and Shoji stops reading and sending what that tile needed.
-- Delete any file in the data folder, or the whole folder, at any time. Shoji starts again with defaults.
-- Uninstalling from Windows Settings asks whether to delete your settings and data too. A silent uninstall
-  (`winget uninstall`) keeps the data folder, and so does `install.sh --remove` on Linux: delete
-  `%APPDATA%\Shoji` or `~/.config/Shoji` to remove everything.
+- Delete any file in the data folder, or the whole folder, at any time. Shoji starts again with defaults. The
+  credentials are not in that folder: use *Delete…* above first, or delete them in Windows Credential Manager or
+  your keyring.
+- Uninstalling on Windows (Settings → Apps, or `winget uninstall`) always deletes every credential Shoji stored
+  in Windows Credential Manager. From Windows Settings it also asks whether to delete your settings and data; a
+  silent uninstall keeps the data folder (`%APPDATA%\Shoji`), which holds references only (unless the move described
+  under Credentials never succeeded on that PC, which Shoji warns about at every start).
+- On Linux, `install.sh --remove` and `shoji --uninstall` delete the credentials from the keyring and keep
+  `~/.config/Shoji`. `apt remove shoji` runs as the system and cannot reach your keyring: run `shoji --uninstall`
+  first, or use *Delete…* in Settings.
+- A portable copy has no uninstaller: use *Delete…* in Settings before you delete its folder. An installed and a
+  portable copy under the same Windows account use the same credential store, so uninstalling (or *Delete…*)
+  removes the credentials for both.
 
 There is no Shoji account, so there is nothing to close and nothing held elsewhere to request or erase.
 Tokens you created at other services (GitHub, Home Assistant) stay valid there until you revoke them at
@@ -108,7 +170,8 @@ that service.
 - The update check, MQTT and the phone dashboard each have their own switch in Settings.
 - Location: set a city in Settings, Weather & time, and Windows location is never read. You can also deny
   location access to desktop apps in Windows Settings, Privacy & security, Location.
-- Portable mode keeps everything in one folder and writes nothing to the registry.
+- Portable mode keeps settings and history in one folder and writes nothing to the registry. Credentials are in
+  Windows Credential Manager on the PC you entered them on; they do not travel with the folder.
 
 ## Children
 

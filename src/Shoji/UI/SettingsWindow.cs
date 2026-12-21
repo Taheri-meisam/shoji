@@ -333,6 +333,8 @@ public sealed partial class SettingsWindow : Window
         if (config.IsFallback)
             Banner(L.T("config.json has an error, so Shoji is running on defaults and won't save anything over your file. " +
                    "Fix it (About & install → Edit config.json; a copy is in config.invalid.json) or reset to defaults."));
+        if (Secrets.PendingNotice is { } pending)
+            Banner(pending);
         switch (_section)
         {
             case "look": AddThemes(config); AddDayNight(config); AddNight(config); AddDisplay(config); AddColors(config); break;
@@ -556,7 +558,9 @@ public sealed partial class SettingsWindow : Window
     {
         if (!AppConfig.Edit(change))
         {
-            MessageBox.Show(this, L.T("config.json can't be read right now (probably a typo from editing it by hand), so nothing was saved. " +
+            // Either the system's credential store would not take a token or password (then it says so), or the file is broken.
+            MessageBox.Show(this, AppConfig.SaveProblem ??
+                                  L.T("config.json can't be read right now (probably a typo from editing it by hand), so nothing was saved. " +
                                   "Fix the file, or use About & install → Reset everything."), "Shoji", MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
         }
@@ -1603,7 +1607,11 @@ public sealed partial class SettingsWindow : Window
             }
             else
             {
-                options.Children.Add(Field(L.T(option.Label), option.Get(m), L.T(option.Hint), v => Edit(x => option.Set(x, v)), option.Kind == OptionKind.Secret));
+                // A secret option holds a reference; the box shows what the system's credential store has for it.
+                bool secret = option.Kind == OptionKind.Secret;
+                string hint = L.T(option.Hint);
+                string? value = secret ? Secrets.ForEditing(option.Get(m), ref hint) : option.Get(m);
+                options.Children.Add(Field(L.T(option.Label), value, hint, v => Edit(x => option.Set(x, v)), secret));
             }
         }
         if (m.Type == "deck")
@@ -2178,7 +2186,9 @@ public sealed partial class SettingsWindow : Window
         Setting(card, L.T("Broker port"), L.T("Usually 1883, or 8883 when encrypted"), TextField(m.Port.ToString(), 90, v => Change(c => c.Mqtt.Port = int.TryParse(v, out int n) && n is > 0 and < 65536 ? n : 1883, rebuild: true)), icon: "\uE839");
         Setting(card, L.T("Encrypted connection (TLS)"), null, Switch(m.Tls, v => Change(c => c.Mqtt.Tls = v, rebuild: true)), icon: "\uE72E");
         Setting(card, L.T("User name"), L.T("Leave empty if the broker doesn't ask for one"), TextField(m.User, 180, v => Change(c => c.Mqtt.User = v, rebuild: true)), icon: "\uE77B");
-        Setting(card, L.T("Password"), L.T("Kept in Shoji's settings file on this PC"), PasswordField(m.Password, 180, v => Change(c => c.Mqtt.Password = v, rebuild: true)), icon: "\uE72E");
+        string passwordHint = Secrets.StoredHint;
+        string? password = Secrets.ForEditing(m.Password, ref passwordHint);
+        Setting(card, L.T("Password"), passwordHint, PasswordField(password, 180, v => Change(c => c.Mqtt.Password = v, rebuild: true)), icon: "\uE72E");
         Setting(card, L.T("Topic"), L.F("Empty = {0}", MqttPublisher.DefaultTopic), TextField(m.Topic, 220, v => Change(c => c.Mqtt.Topic = v, rebuild: true)), icon: "\uE8EC");
         Setting(card, L.T("Announce to Home Assistant"), L.T("The readings show up there as a device by themselves (MQTT discovery)"), Switch(m.Discovery, v => Change(c => c.Mqtt.Discovery = v, rebuild: true)), last: true, icon: "\uE80F");
         _panel.Children.Add(Hint(L.T("Every 10 seconds: CPU, GPU, memory, power, FPS, ping and network speed (for the tiles you use), the app in focus, whether a full-screen app such as a game is running, and whether you're at the PC. Use them in automations: dim the lights when a game starts, switch a fan on when the GPU gets hot. Shoji only sends; it never takes commands over MQTT.")));
@@ -2204,6 +2214,13 @@ public sealed partial class SettingsWindow : Window
                                  "The link contains a secret key; anyone with it on your network can see your stats.")));
         if (!web.Enabled || string.IsNullOrEmpty(web.Key))
             return;
+        // The key is in the system's credential store. Without it there is no link to show.
+        if (!Secrets.TryReveal(web.Key, out _, out string? keyProblem))
+        {
+            Banner(L.F("The phone dashboard's key could not be read. {0}", keyProblem));
+            _panel.Children.Add(Button(L.T("New key"), () => Change(c => c.Web.Key = WebServer.NewKey(), rebuild: true)));
+            return;
+        }
 
         // QR code on the left, the link and what to do on the right.
         string url = WebServer.Url(web);
@@ -2397,7 +2414,26 @@ public sealed partial class SettingsWindow : Window
                 _page = 0;
                 Dispatcher.BeginInvoke(Rebuild);
             }
-        }), last: true, icon: "\uE72C");
+        }), icon: "\uE72C");
+        // Tokens, passwords, calendar links and the phone key are not in the data folder but in the system's
+        // credential store. This empties it (a portable copy has no uninstaller to do it).
+        Setting(files, L.T("Saved credentials"), L.F("Tokens, passwords, calendar links and the phone dashboard key are kept in {0}", Secrets.Store.Name), Button(L.T("Delete…"), () =>
+        {
+            if (MessageBox.Show(this, L.F("Delete every token, password, calendar link and the phone dashboard key that Shoji has saved in {0}?\n\n" +
+                                          "The tiles and features that use them stop working until you enter them again.", Secrets.Store.Name),
+                    "Shoji", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK)
+                return;
+            try
+            {
+                if (!AppConfig.ForgetCredentials())
+                    MessageBox.Show(this, AppConfig.SaveProblem ?? L.T("config.json can't be read right now, so nothing was deleted."), "Shoji", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            catch (SecretStoreException ex)
+            {
+                MessageBox.Show(this, L.F("Shoji's settings no longer use them, but {0} could not be emptied: {1}", Secrets.Store.Name, ex.Message), "Shoji", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            Dispatcher.BeginInvoke(Rebuild);
+        }), last: true, icon: "\uE72E");
     }
 
     static void Shell(string file, string? args)

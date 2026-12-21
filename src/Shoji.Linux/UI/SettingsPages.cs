@@ -381,7 +381,11 @@ public sealed partial class SettingsWindow
             }
             else
             {
-                options.Children.Add(Field(option.Label, option.Get(m), option.Hint, v => Edit(x => option.Set(x, v)), option.Kind == OptionKind.Secret));
+                // A secret option holds a reference; the box shows what the system's credential store has for it.
+                bool secret = option.Kind == OptionKind.Secret;
+                string hint = L.T(option.Hint);
+                string? value = secret ? Secrets.ForEditing(option.Get(m), ref hint) : option.Get(m);
+                options.Children.Add(Field(option.Label, value, hint, v => Edit(x => option.Set(x, v)), secret));
             }
         }
         if (m.Type == "deck")

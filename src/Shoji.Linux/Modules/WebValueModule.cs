@@ -26,6 +26,8 @@ public sealed class WebValueModule : OnlineModule
     readonly TextBlock _number = W.Number("", 52), _unit = W.Text("", UI.Theme.Medium, UI.Theme.Dim), _text;
     readonly Spark? _spark;
     readonly string? _headerProblem;
+    /// <summary>The header could not be read from the system's credential store: said first, before "HTTP 401" and the like.</summary>
+    readonly bool _headerUnreadable;
     int _shownVersion = -1;
     string? _shownError;
     WebReading? _reading;
@@ -48,9 +50,13 @@ public sealed class WebValueModule : OnlineModule
         _field = config.Opt("Field") ?? "";
         _decimals = int.TryParse(config.Opt("Decimals"), out int d) ? Math.Clamp(d, 0, 6) : null;
         int seconds = Math.Clamp(config.OptInt("Every", 60), 10, 86400);
-        string? header = config.Opt("Header");
+        // The settings hold a reference; the header itself (usually a token) is in the system's credential store.
+        bool readable = Secrets.TryReveal(config.Opt("Header"), out string? header, out string? problem);
         var parsed = WebValueService.ParseHeader(header);
-        if (header != null && parsed == null)
+        _headerUnreadable = !readable;
+        if (!readable)
+            _headerProblem = L.F("Request header not sent. {0}", problem);
+        else if (header != null && parsed == null)
             _headerProblem = L.T("Header must look like Name: value (not sent)");
         _service = ServiceStore.Get(WebValueService.Key(url, parsed == null ? null : header, seconds),
             () => new WebValueService(url, parsed, TimeSpan.FromSeconds(seconds)));
@@ -112,8 +118,8 @@ public sealed class WebValueModule : OnlineModule
             Show(_reading);
         }
         var status = WebValueText.Status(_reading, _service.Interval, s.Time);
-        Status.Text = status?.Text ?? _headerProblem ?? "";
-        Status.Foreground = status?.Warn == true || status == null && _headerProblem != null ? UI.Theme.Warn : UI.Theme.Dim;
+        Status.Text = _headerUnreadable ? _headerProblem! : status?.Text ?? _headerProblem ?? "";
+        Status.Foreground = _headerUnreadable || status?.Warn == true || status == null && _headerProblem != null ? UI.Theme.Warn : UI.Theme.Dim;
         Status.IsVisible = Status.Text.Length > 0;
     }
 

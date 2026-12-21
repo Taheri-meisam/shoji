@@ -454,6 +454,8 @@ public sealed partial class SettingsWindow : Window
         if (config.IsFallback)
             Banner("config.json has an error, so Shoji is running on defaults and won't save anything over your file. " +
                    "Fix it (About & install → Edit config.json; a copy is in config.invalid.json) or reset to defaults.");
+        if (Secrets.PendingNotice is { } pending && Secrets.Store is not DemoSecretStore)
+            Banner(pending);
         switch (_section)
         {
             case "look": AddThemes(config); AddDayNight(config); AddDisplay(config); AddColors(config); break;
@@ -611,7 +613,9 @@ public sealed partial class SettingsWindow : Window
     {
         if (!AppConfig.Edit(change))
         {
-            Message("config.json can't be read right now (probably a typo from editing it by hand), so nothing was saved. " +
+            // Either the system's credential store would not take a token or password (then it says so), or the file is broken.
+            Message(AppConfig.SaveProblem ??
+                    "config.json can't be read right now (probably a typo from editing it by hand), so nothing was saved. " +
                     "Fix the file, or use About & install → Reset everything.");
             return false;
         }

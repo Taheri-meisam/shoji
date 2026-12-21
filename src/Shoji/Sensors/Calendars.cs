@@ -61,6 +61,8 @@ public sealed class AgendaService : Poller<IReadOnlyList<AgendaEvent>>
         {
             try
             {
+                if (_feeds[i].Problem is { } problem)
+                    throw new SecretStoreException(problem); // the link itself couldn't be read from the system's store
                 var events = Parse(await LoadAsync(_feeds[i].Url, ct), i, from, to);
                 _lastGood[i] = events;
                 list.AddRange(events);
@@ -69,7 +71,7 @@ public sealed class AgendaService : Poller<IReadOnlyList<AgendaEvent>>
             {
                 firstError ??= ex;
                 failed.Add($"{NameOf(_feeds[i], i)}: {Describe(ex)}");
-                Log.WriteThrottled("agenda:" + _feeds[i].Url, $"Calendar {NameOf(_feeds[i], i)} failed: {ex.Message}", TimeSpan.FromHours(1));
+                Log.WriteThrottled("agenda:" + i + _feeds[i].Url, $"Calendar {NameOf(_feeds[i], i)} failed: {ex.Message}", TimeSpan.FromHours(1));
                 if (_lastGood.TryGetValue(i, out var old))
                     list.AddRange(old);
             }
@@ -188,12 +190,25 @@ public sealed class AgendaService : Poller<IReadOnlyList<AgendaEvent>>
 public static class CalendarFeeds
 {
     /// <summary>An Agenda tile's own links ("Calendars" option) win; otherwise the ones from Settings → Weather & time.</summary>
+    /// <remarks>
+    /// The links are credentials: the settings hold references, and the links themselves come from the system's
+    /// store here. One that can't be read stays in the list with a <see cref="CalendarLink.Problem"/> the tile shows.
+    /// </remarks>
     public static List<CalendarLink> For(ModuleConfig? tile, AppConfig app)
     {
-        var own = tile?.OptList("Calendars") ?? new List<string>();
-        if (own.Count > 0)
-            return own.Select(u => new CalendarLink { Url = u }).ToList();
-        return app.Calendars.Where(c => !string.IsNullOrWhiteSpace(c.Url)).ToList();
+        if (tile?.Opt("Calendars") is { } stored)
+        {
+            if (!Secrets.TryReveal(stored, out var links, out var problem))
+                return new List<CalendarLink> { new() { Problem = problem } };
+            var own = (links ?? "").Split(new[] { ',', ';', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (own.Length > 0)
+                return own.Select(u => new CalendarLink { Url = u }).ToList();
+        }
+        return app.Calendars.Where(c => !string.IsNullOrWhiteSpace(c.Url)).Select(c =>
+        {
+            bool ok = Secrets.TryReveal(c.Url, out var url, out var problem);
+            return new CalendarLink { Url = ok ? url ?? "" : "", Name = c.Name, Color = c.Color, Problem = problem };
+        }).ToList();
     }
 
     /// <summary>The shared service for these links (null when there are none).</summary>
@@ -202,7 +217,7 @@ public static class CalendarFeeds
         if (feeds.Count == 0)
             return null;
         // Names and colours are in the key too, so renaming a calendar shows at once.
-        string key = "agenda:" + string.Join("\n", feeds.Select(f => $"{f.Url.Trim()}|{f.Name}|{f.Color}"));
+        string key = "agenda:" + string.Join("\n", feeds.Select(f => $"{f.Url.Trim()}|{f.Name}|{f.Color}|{f.Problem}"));
         return ServiceStore.Get(key, () => new AgendaService(feeds));
     }
 

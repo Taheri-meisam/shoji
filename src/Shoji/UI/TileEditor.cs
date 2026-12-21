@@ -366,7 +366,7 @@ public sealed class TileEditor : Grid
         });
         if (!ok)
         {
-            _toast(L.T("config.json can't be read right now, so nothing was saved"));
+            _toast((AppConfig.SaveProblem ?? L.T("config.json can't be read right now, so nothing was saved")));
             return false;
         }
         if (saved == null)
@@ -499,7 +499,7 @@ public sealed class TileEditor : Grid
                 found = true;
             }
         });
-        _toast(!ok ? L.T("config.json can't be read right now, so nothing was saved") : found ? L.T("Tile is back") : L.T("That tile was changed elsewhere"));
+        _toast(!ok ? (AppConfig.SaveProblem ?? L.T("config.json can't be read right now, so nothing was saved")) : found ? L.T("Tile is back") : L.T("That tile was changed elsewhere"));
     }
 
     // ---------------------------------------------------------------- the sheet

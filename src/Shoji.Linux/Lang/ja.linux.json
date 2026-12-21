@@ -138,6 +138,8 @@
   "Reset": "リセット",
   "Run a script": "スクリプトを実行",
   "Running from {0}": "{0} から実行中",
+  "Saved tokens and passwords could not be removed from the system keyring ({0}). Delete the entries named \"Shoji: …\" in Passwords and Keys (Seahorse) or KWalletManager.": "保存されたトークンとパスワードをシステムのキーリングから削除できませんでした ({0})。「パスワードと鍵」(Seahorse) または KWalletManager で「Shoji: …」という名前の項目を削除してください。",
+  "Saved tokens, passwords and calendar links were removed from the system keyring.": "保存されたトークン、パスワード、カレンダーリンクをシステムのキーリングから削除しました。",
   "Saved {0}: {1}. Open it with Import layout… on another PC.": "{0} を保存しました: {1}。別の PC で「レイアウトをインポート…」から開いてください。",
   "Scene": "シーン",
   "scene automatic idle away time night app focus game fullscreen": "シーン 自動 アイドル 離席 時間 夜 アプリ フォーカス ゲーム 全画面 scene automatic idle away time night app focus game fullscreen",

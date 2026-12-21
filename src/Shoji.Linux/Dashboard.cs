@@ -1165,10 +1165,21 @@ public sealed class Dashboard : Window, IDashboardHost
         var web = _config.Web;
         if (web.Enabled && string.IsNullOrEmpty(web.Key))
         {
+            // The new key goes into the system's credential store on save (the settings keep a reference); the
+            // reload that follows starts the server with it. If the store won't take it there is no key, and no server.
             web.Key = WebServer.NewKey();
-            _config.Save();
+            if (!_config.Save())
+            {
+                web.Key = null;
+                Toast(L.F("Web dashboard: {0}", AppConfig.SaveProblem ?? L.T("config.json could not be written")));
+                return;
+            }
         }
-        string? signature = web.Enabled && web.Key != null ? $"{web.Port}:{web.Key}" : null;
+        string? key = null;
+        if (web.Enabled && !Secrets.TryReveal(web.Key, out key, out string? problem))
+            Toast(L.F("Web dashboard: its key could not be read. {0}", problem));
+        // The reference in the settings changes whenever the key does.
+        string? signature = web.Enabled && key != null ? $"{web.Port}:{web.Key}" : null;
         if (signature == _webSignature)
             return;
         _web?.Dispose();
@@ -1178,7 +1189,7 @@ public sealed class Dashboard : Window, IDashboardHost
             return;
         try
         {
-            _web = new WebServer(web.Port, web.Key!);
+            _web = new WebServer(web.Port, key!);
             _webSignature = signature;
         }
         catch (Exception ex)

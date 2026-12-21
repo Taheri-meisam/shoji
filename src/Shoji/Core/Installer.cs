@@ -230,7 +230,8 @@ public static class Installer
                     L.T("Uninstall Shoji"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
             var answer = MessageBox.Show(L.T("Also delete your settings (pages, deck buttons, scenes), history and logs?\n\n" +
-                                             "Yes: delete them\nNo: keep them for a later reinstall"),
+                                             "Yes: delete them\nNo: keep them for a later reinstall") + "\n\n" +
+                                         L.T("Saved tokens, passwords and calendar links are removed from Windows Credential Manager either way."),
                 L.T("Uninstall Shoji"), MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
             if (answer == MessageBoxResult.Cancel)
                 return;
@@ -254,6 +255,19 @@ public static class Installer
             catch (System.ComponentModel.Win32Exception) { leftovers = true; } // UAC declined
         }
 
+        // Tokens, passwords, calendar links and the phone key: out of Windows Credential Manager, whether the
+        // settings are kept or not, and on a quiet (winget) uninstall too. Nothing of them stays behind.
+        bool credentialsLeft = false;
+        try
+        {
+            Secrets.DeleteAll();
+        }
+        catch (SecretStoreException ex)
+        {
+            credentialsLeft = true;
+            Log.Write($"Uninstall: the saved credentials could not be removed from Windows Credential Manager: {ex.Message}");
+        }
+
         TryDo(Startup.RemoveRunKey);
         TryDo(() => File.Delete(ShortcutPath));
         TryDo(() => Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false));
@@ -266,6 +280,8 @@ public static class Installer
             MessageBox.Show(L.T("Shoji has been removed.") +
                             (leftovers ? "\n\n" + L.T("The admin autostart task couldn't be removed without admin permission; " +
                                                        "delete \"Shoji\" in Task Scheduler if you like.") : "") +
+                            (credentialsLeft ? "\n\n" + L.T("The saved tokens and passwords could not be removed: delete the entries that start with \"Shoji:\" " +
+                                                             "in Control Panel → Credential Manager → Windows Credentials.") : "") +
                             "\n\n" + L.T("The PawnIO driver (if you installed it for CPU temperatures) is a separate program: " +
                                            "remove it in Settings → Apps if nothing else uses it."),
                 L.T("Uninstall Shoji"), MessageBoxButton.OK, MessageBoxImage.Information);

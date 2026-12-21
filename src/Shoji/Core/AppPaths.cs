@@ -32,7 +32,10 @@ public static class AppPaths
 
     public static bool IsInstalledCopy { get; } = SamePath(ExePath, InstalledExe);
 
-    public static string DataFolder => IsPortable ? PortableDataFolder : RoamingDataFolder;
+    /// <summary>Set by the tests (tests/Shoji.Tests) to keep them away from the real settings.</summary>
+    internal static string? DataFolderOverride { get; set; }
+
+    public static string DataFolder => DataFolderOverride ?? (IsPortable ? PortableDataFolder : RoamingDataFolder);
 
     public static Version Version { get; } = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 0);
 

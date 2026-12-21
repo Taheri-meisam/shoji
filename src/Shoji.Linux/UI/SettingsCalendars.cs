@@ -32,7 +32,10 @@ public sealed partial class SettingsWindow
             head.Children.Add(new TextBlock { Text = string.IsNullOrWhiteSpace(cal.Name) ? L.F("Calendar {0}", i + 1) : cal.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, Foreground = Look.Text1 });
             rows.Children.Add(head);
             rows.Children.Add(Field("Name", cal.Name, "shown when a link has a problem", v => Change(c => { if (index < c.Calendars.Count) c.Calendars[index].Name = v; })));
-            var link = (WrapPanel)Field("iCal link", cal.Url, "https://… or webcal://… ending in .ics", v => Change(c => { if (index < c.Calendars.Count) c.Calendars[index].Url = v ?? ""; }), secret: true);
+            // The link is a credential: the settings hold a reference, the box shows what the system's store has.
+            string linkHint = L.T("https://… or webcal://… ending in .ics");
+            string? linkValue = Secrets.ForEditing(cal.Url, ref linkHint);
+            var link = (WrapPanel)Field("iCal link", linkValue, linkHint, v => Change(c => { if (index < c.Calendars.Count) c.Calendars[index].Url = v ?? ""; }), secret: true);
             rows.Children.Add(link);
             rows.Children.Add(ColourField(cal.Color, v => Change(c => { if (index < c.Calendars.Count) c.Calendars[index].Color = v; }, rebuild: true)));
 

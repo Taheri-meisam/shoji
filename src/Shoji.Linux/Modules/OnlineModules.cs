@@ -34,6 +34,17 @@ public abstract class OnlineModule : Module
             Foreground = UI.Theme.Dim, FontSize = UI.Theme.Small, FontFamily = UI.Theme.Font, TextWrapping = TextWrapping.Wrap,
         };
 
+    /// <summary>
+    /// Text shown when the tile's token (or other credential) could not be read from the system's credential store:
+    /// it is locked or not running, or the entry is gone. Said on the tile, so it isn't mistaken for a wrong token.
+    /// </summary>
+    protected static TextBlock SecretHint(string what, string? problem) =>
+        new()
+        {
+            Text = $"{L.T(what)}: {problem}",
+            Foreground = UI.Theme.Warn, FontSize = UI.Theme.Small, FontFamily = UI.Theme.Font, TextWrapping = TextWrapping.Wrap,
+        };
+
     protected static string Ago(DateTime t)
     {
         var d = DateTime.Now - t;
@@ -65,7 +76,13 @@ public sealed class HomeAssistantModule : OnlineModule
 
     public HomeAssistantModule(ModuleConfig config, LinuxCollector collector) : base(config, "Home")
     {
-        string? url = config.Opt("Url"), token = config.Opt("Token");
+        string? url = config.Opt("Url");
+        // The settings hold a reference; the token itself is in the system's credential store.
+        if (!Secrets.TryReveal(config.Opt("Token"), out string? token, out string? problem))
+        {
+            View = MakeTile(SecretHint("Token", problem));
+            return;
+        }
         var entities = HomeAssistantService.ParseEntities(config.OptList("Entities"));
         if (url == null || token == null || entities.Count == 0)
         {
@@ -292,7 +309,11 @@ public sealed class GitHubModule : OnlineModule
             View = MakeTile(SetupHint("one or more repositories (owner/repo)"));
             return;
         }
-        string? token = config.Opt("Token");
+        if (!Secrets.TryReveal(config.Opt("Token"), out string? token, out string? problem))
+        {
+            View = MakeTile(SecretHint("Token", problem));
+            return;
+        }
         _gh = collector.Service($"github:{string.Join(",", repos)}:{token?.GetHashCode()}", () => new GitHubService(repos, token));
         View = MakeTile(_list, Status);
     }

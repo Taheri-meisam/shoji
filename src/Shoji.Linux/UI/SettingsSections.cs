@@ -638,6 +638,13 @@ public sealed partial class SettingsWindow
         _panel.Children.Add(Hint("Open the dashboard in a browser on any device on your home network. The link contains a secret key; anyone with it on your network can see your stats."));
         if (!web.Enabled || string.IsNullOrEmpty(web.Key))
             return;
+        // The key is in the system's credential store. Without it there is no link to show.
+        if (!Secrets.TryReveal(web.Key, out _, out string? keyProblem))
+        {
+            Banner(L.F("The phone dashboard's key could not be read. {0}", keyProblem));
+            _panel.Children.Add(Button("New key", () => Change(c => c.Web.Key = WebServer.NewKey(), rebuild: true)));
+            return;
+        }
         string url = WebServer.Url(web);
         var connect = Card();
         connect.Padding = new Thickness(20, 20, 20, 18);
@@ -681,9 +688,10 @@ public sealed partial class SettingsWindow
         Setting(card, "Broker port", "Usually 1883, or 8883 when encrypted", TextField(m.Port.ToString(), 90, v => Change(c => c.Mqtt.Port = int.TryParse(v, out int n) && n is > 0 and < 65536 ? n : 1883, rebuild: true)), icon: "lan");
         Setting(card, "Encrypted connection (TLS)", null, Switch(m.Tls, v => Change(c => c.Mqtt.Tls = v, rebuild: true)), icon: "lock");
         Setting(card, "User name", "Leave empty if the broker doesn't ask for one", TextField(m.User, 180, v => Change(c => c.Mqtt.User = v, rebuild: true)), icon: "person");
-        var password = TextField(m.Password, 180, v => Change(c => c.Mqtt.Password = v, rebuild: true));
+        string passwordHint = Secrets.StoredHint;
+        var password = TextField(Secrets.ForEditing(m.Password, ref passwordHint), 180, v => Change(c => c.Mqtt.Password = v, rebuild: true));
         password.PasswordChar = '•';
-        Setting(card, "Password", "Kept in Shoji's settings file on this PC", password, icon: "lock");
+        Setting(card, "Password", passwordHint, password, icon: "lock");
         Setting(card, "Topic", L.F("Empty = {0}", MqttPublisher.DefaultTopic), TextField(m.Topic, 220, v => Change(c => c.Mqtt.Topic = v, rebuild: true)), icon: "label");
         Setting(card, "Announce to Home Assistant", "The readings show up there as a device by themselves (MQTT discovery)", Switch(m.Discovery, v => Change(c => c.Mqtt.Discovery = v, rebuild: true)), last: true, icon: "home");
         _panel.Children.Add(Hint("Every 10 seconds: CPU, GPU, memory, power, FPS, ping and network speed (for the tiles you use), the app in focus, whether a full-screen app such as a game is running, and whether you're at the PC. Use them in automations: dim the lights when a game starts, switch a fan on when the GPU gets hot. Shoji only sends; it never takes commands over MQTT."));
@@ -786,6 +794,24 @@ public sealed partial class SettingsWindow
                 new AppConfig { LayoutVersion = AppConfig.CurrentLayoutVersion }.Save();
                 _page = 0;
                 Dispatcher.UIThread.Post(Rebuild);
-            })), last: true, icon: "restart_alt");
+            })), icon: "restart_alt");
+        // Tokens, passwords, calendar links and the phone key are not in the data folder but in the keyring.
+        // This takes them out of it (so does "shoji --uninstall").
+        Setting(files, "Saved credentials", L.F("Tokens, passwords, calendar links and the phone dashboard key are kept in {0}", Secrets.Store.Name), Button("Delete…", () =>
+            Message(L.F("Delete every token, password, calendar link and the phone dashboard key that Shoji has saved in {0}?\n\n" +
+                        "The tiles and features that use them stop working until you enter them again.", Secrets.Store.Name), "Delete", () =>
+            {
+                try
+                {
+                    if (!AppConfig.ForgetCredentials())
+                        Dispatcher.UIThread.Post(() => Message(AppConfig.SaveProblem ?? "config.json can't be read right now, so nothing was deleted."));
+                }
+                catch (SecretStoreException ex)
+                {
+                    string text = L.F("Shoji's settings no longer use them, but {0} could not be emptied: {1}", Secrets.Store.Name, ex.Message);
+                    Dispatcher.UIThread.Post(() => Message(text));
+                }
+                Dispatcher.UIThread.Post(Rebuild);
+            })), last: true, icon: "lock");
     }
 }

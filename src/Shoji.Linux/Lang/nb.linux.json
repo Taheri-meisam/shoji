@@ -138,6 +138,8 @@
   "Reset": "Tilbakestill",
   "Run a script": "Kjør et skript",
   "Running from {0}": "Kjører fra {0}",
+  "Saved tokens and passwords could not be removed from the system keyring ({0}). Delete the entries named \"Shoji: …\" in Passwords and Keys (Seahorse) or KWalletManager.": "Lagrede tokener og passord kunne ikke fjernes fra systemets nøkkelring ({0}). Slett oppføringene som heter \"Shoji: …\" i Passord og nøkler (Seahorse) eller KWalletManager.",
+  "Saved tokens, passwords and calendar links were removed from the system keyring.": "Lagrede tokener, passord og kalenderlenker ble fjernet fra systemets nøkkelring.",
   "Saved {0}: {1}. Open it with Import layout… on another PC.": "Lagret {0}: {1}. Åpne den med Importer oppsett… på en annen PC.",
   "Scene": "Scene",
   "scene automatic idle away time night app focus game fullscreen": "scene automatisk inaktiv borte tid natt app fokus spill fullskjerm",
